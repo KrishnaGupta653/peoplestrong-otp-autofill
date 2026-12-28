@@ -74,7 +74,10 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
       if(job&&job.target!==sender.tab.id)return {error:'Another PeopleStrong tab is already waiting for the OTP. Close it or press Stop there.'};
       const {pathname:path,search}=new URL(tab.url);
       if(!/^\/mail\/u\/\d+\/?$/.test(path))return {error:'Open a normal signed-in Gmail mailbox tab, then refresh the tab list.'};
-      job={id:crypto.randomUUID(),target:sender.tab.id,gmail:tab.id,start:Date.now(),expires:Date.now()+PSOtp.MAX_AGE,mode:m.mode==='latest'?'latest':'next',wasDiscardable:tab.autoDiscardable!==false,
+      // Replacing a watch: end the old one first so its Gmail tab gets its original sleep setting back.
+      const wasDiscardable=job?.reader&&job.gmail===tab.id?job.wasDiscardable:tab.autoDiscardable!==false;
+      if(job)await stop();
+      job={id:crypto.randomUUID(),target:sender.tab.id,gmail:tab.id,start:Date.now(),expires:Date.now()+PSOtp.MAX_AGE,mode:m.mode==='latest'?'latest':'next',wasDiscardable,
         // search keeps ?tab=rm&ogbl: dropping it makes Chrome fully reload Gmail.
         mailbox:'https://mail.google.com'+path,search,incognito:tab.incognito,feed:'',reader:false,readerAt:0,status:'Checking Gmail…'};
       await chrome.storage.session.set({job});

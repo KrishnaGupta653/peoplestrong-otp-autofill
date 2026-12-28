@@ -31,10 +31,11 @@
       .filter(e=>fresh(e.sent,job,now)).sort((a,b)=>b.sent-a.sent)[0];
     return newest||null;
   }
-  // state: 'ok' (feed readable), 'off' (Gmail refuses it) or 'retry' (network hiccup).
+  // state: 'ok' (feed readable), 'off' (Gmail refuses it) or 'retry' (network hiccup or temporary Gmail error).
   async function fetchFeed(mailbox, job) {
     try {
       const r=await fetch(mailbox.replace(/\/?$/,'/')+'feed/atom',{cache:'no-store',credentials:'include',signal:AbortSignal.timeout(3000)});
+      if(r.status>=500) return {state:'retry'};
       const xml=await r.text();
       if(!r.ok||!xml.includes('<feed')) return {state:'off'};
       return {state:'ok',found:codeFromFeed(xml,job)};

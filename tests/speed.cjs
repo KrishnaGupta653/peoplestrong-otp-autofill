@@ -32,14 +32,14 @@ async function peoplestrong(job,{onScreen=true,labels=['Inbox - me@x.com - Gmail
 }
 
 async function worker({xml=feed(),status=200,reader=true}={}){
-  const injected=[];globalThis.fetch=async()=>({ok:status===200,text:async()=>xml});
+  const injected=[];let hits=0;globalThis.fetch=async()=>{const s=Array.isArray(status)?status[Math.min(hits,status.length-1)]:status;hits++;return {ok:s===200,status:s,text:async()=>xml};};
   let listener,storage={};const updates=[],sent=[];
   const tab={id:2,incognito:false,url:'https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox',title:'Gmail'};
   vm.runInNewContext(src('background.js'),{URL,PSOtp,importScripts(){},crypto:require('node:crypto').webcrypto,Date,chrome:{runtime:{onMessage:{addListener:f=>listener=f}},alarms:{create:async()=>{},clear:async()=>{},onAlarm:{addListener(){}}},
-    tabs:{query:async()=>[tab],update:async(id,p)=>updates.push(p),sendMessage:async(id,m)=>{sent.push([id,m.type]);if(id===2&&!reader)throw new Error('Receiving end does not exist');},onRemoved:{addListener(){}}},scripting:{executeScript:async o=>injected.push(o)},
+    tabs:{query:async()=>[{...tab}],update:async(id,p)=>{updates.push(p);if('autoDiscardable' in p)tab.autoDiscardable=p.autoDiscardable;},sendMessage:async(id,m)=>{sent.push([id,m.type]);if(id===2&&!reader)throw new Error('Receiving end does not exist');},onRemoved:{addListener(){}}},scripting:{executeScript:async o=>injected.push(o)},
     storage:{session:{get:async()=>structuredClone(storage),set:async o=>Object.assign(storage,structuredClone(o)),remove:async k=>delete storage[k]}}}});
   const ps={url:'https://elevate.peoplestrong.com/altLogin.jsf',frameId:0,tab:{id:1,incognito:false}},gm={url:tab.url,frameId:0,tab};
-  return {updates,sent,injected,ps:m=>new Promise(r=>listener(m,ps,r)),gm:m=>new Promise(r=>listener(m,gm,r))};
+  return {updates,sent,injected,tab,hits:()=>hits,ps:m=>new Promise(r=>listener(m,ps,r)),gm:m=>new Promise(r=>listener(m,gm,r))};
 }
 
 const now=Date.now(),job={id:'j',mode:'next',start:now,mailbox:'https://mail.google.com/mail/u/1/'},incognito={...job,incognito:true},tests={
@@ -73,6 +73,10 @@ const now=Date.now(),job={id:'j',mode:'next',start:now,mailbox:'https://mail.goo
   'the list preview gives the code without opening the email':async()=>{const g=await gmail({job,rowSent:now,preview:' - Dear user, Use verification code 555555 for PeopleStrong \nauthentication. (This OTP'});
     assert.equal(g.calls.find(m=>m.type==='candidate')?.code,'555555');assert.deepEqual(g.clicks,[]);},
   'a used code in the preview refreshes the list instead':async()=>{const g=await gmail({job,rowSent:now,preview:body('555555'),accept:false});assert.deepEqual(g.clicks,['refresh']);},
+  'replacing a watch still lets the Gmail tab sleep afterwards':async()=>{const w=await worker({status:401});w.tab.autoDiscardable=true;await w.ps({type:'arm',gmail:2});await settle();assert.equal(w.tab.autoDiscardable,false);
+    const {job:j}=await w.ps({type:'arm',gmail:2,mode:'latest'});await settle();await w.ps({type:'stop',id:j.id});assert.equal(w.tab.autoDiscardable,true);},
+  'a temporary Gmail error does not turn off the fast check':async()=>{const w=await worker({xml:feed(entry(Date.now(),'222222')),status:[503,200]});await w.ps({type:'arm',gmail:2});await settle();
+    await w.ps({type:'poll'});await settle();assert.equal(w.hits(),2);assert.equal((await w.ps({type:'poll'})).job.code,'222222');assert.deepEqual(w.updates,[]);},
   'arming keeps the Gmail query string, so Gmail does not reload':async()=>{const w=await worker({status:401});await w.ps({type:'arm',gmail:2});await settle();assert(w.updates[0].url.startsWith('https://mail.google.com/mail/u/0/?tab=rm&ogbl#search/'));},
   'worker pushes the code and Gmail then stops scanning':async()=>{const w=await worker({status:401}),{job:j}=await w.ps({type:'arm',gmail:2});await settle();await w.gm({type:'candidate',id:j.id,code:'123456',sent:j.start});
     assert.deepEqual(w.sent.at(-1),[1,'fill']);assert(!(await w.gm({type:'watch'})).job);},
